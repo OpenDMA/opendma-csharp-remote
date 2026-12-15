@@ -72,6 +72,76 @@ namespace OpenDMA.Remote.Implementations
             return ObjectDataParser.CreateObject(wire, _connection, repositoryId);
         }
 
+        public IOdmaObject GetObjectByPath(OdmaId repositoryId, string path, OdmaQName[] propertyNames)
+        {
+            throw new NotImplementedException("Object lookup by path is not implemented by the remote client");
+        }
+
+        public IOdmaClass GetType(OdmaId repositoryId, OdmaQName classOrAspectName)
+        {
+            if (_connection.SupportsTypeLookup)
+            {
+                var wire = _connection.GetTypeAsync(repositoryId, classOrAspectName).GetAwaiter().GetResult();
+                var obj = ObjectDataParser.CreateObject(wire, _connection, repositoryId);
+                if (obj is IOdmaClass type)
+                {
+                    return type;
+                }
+
+                throw new OdmaServiceException("Server did not return a valid class info object");
+            }
+
+            var repository = GetRepository(repositoryId);
+            var pending = new Stack<IEnumerator<IOdmaClass>>();
+            pending.Push(new[] { repository.RootClass }.Concat(repository.RootAspects).GetEnumerator());
+            var visited = new HashSet<OdmaQName>();
+
+            try
+            {
+                while (pending.Count > 0)
+                {
+                    var current = pending.Peek();
+                    if (!current.MoveNext())
+                    {
+                        pending.Pop().Dispose();
+                        continue;
+                    }
+
+                    var candidate = current.Current;
+                    var name = candidate.QName;
+                    if (!visited.Add(name))
+                    {
+                        continue;
+                    }
+
+                    if (classOrAspectName.Equals(name))
+                    {
+                        return candidate;
+                    }
+
+                    var aspect = candidate.Aspects.Concat(candidate.IncludedAspects)
+                        .FirstOrDefault(item => classOrAspectName.Equals(item.QName));
+                    if (aspect != null)
+                    {
+                        return aspect;
+                    }
+
+                    pending.Push(candidate.SubClasses.GetEnumerator());
+                }
+            }
+            finally
+            {
+                while (pending.Count > 0)
+                {
+                    pending.Pop().Dispose();
+                }
+            }
+
+            throw new OdmaObjectNotFoundException(
+                $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`",
+                repositoryId, null!);
+        }
+
         public IOdmaSearchResult Search(OdmaId repositoryId, OdmaQName queryLanguage, string query)
         {
             var task = _connection.SearchAsync(repositoryId, queryLanguage, query);

@@ -22,6 +22,8 @@ namespace OpenDMA.Remote.Connection
         private bool _isServiceVersion09OrNewer;
         private bool _disposed;
 
+        internal bool SupportsTypeLookup => _isServiceVersion09OrNewer;
+
         /// <summary>
         /// Creates a new remote connection
         /// </summary>
@@ -84,6 +86,24 @@ namespace OpenDMA.Remote.Connection
                 ? $"{_endpoint}/obj?repoId={encodedRepositoryId}&objId={encodedObjectId}"
                 : $"{_endpoint}/obj/{encodedRepositoryId}/{encodedObjectId}";
             return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId, objectId);
+        }
+
+        internal async Task<ObjectWireModel> GetTypeAsync(OdmaId repositoryId, OdmaQName classOrAspectName)
+        {
+            var encodedRepositoryId = Uri.EscapeDataString(repositoryId.ToString());
+            var encodedName = Uri.EscapeDataString(classOrAspectName.ToString());
+            var url = $"{_endpoint}/type?repoId={encodedRepositoryId}&qname={encodedName}";
+
+            try
+            {
+                return await GetAsync<ObjectWireModel>(url, repositoryId);
+            }
+            catch (OdmaObjectNotFoundException e)
+            {
+                throw new OdmaObjectNotFoundException(
+                    $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`",
+                    e, repositoryId, null!);
+            }
         }
 
         /// <summary>
