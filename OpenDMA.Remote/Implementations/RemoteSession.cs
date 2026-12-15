@@ -57,15 +57,7 @@ namespace OpenDMA.Remote.Implementations
 
         public IOdmaObject GetObject(OdmaId repositoryId, OdmaId objectId, OdmaQName[] propertyNames)
         {
-            string? include = null;
-            if (propertyNames != null && propertyNames.Length > 0)
-            {
-                include = IncludeParameterBuilder.Build(propertyNames, true);
-            }
-            else
-            {
-                include = "default";
-            }
+            var include = ObjectLookupInclude(propertyNames);
 
             var task = _connection.GetObjectAsync(repositoryId, objectId, include);
             var wire = task.GetAwaiter().GetResult();
@@ -74,7 +66,22 @@ namespace OpenDMA.Remote.Implementations
 
         public IOdmaObject GetObjectByPath(OdmaId repositoryId, string path, OdmaQName[] propertyNames)
         {
-            throw new NotImplementedException("Object lookup by path is not implemented by the remote client");
+            if (!_connection.SupportsObjectPathLookup)
+            {
+                throw new OdmaServiceException(
+                    "The server does not support OpenDMA REST service version 0.9 or newer, which object lookup by path requires");
+            }
+
+            var include = ObjectLookupInclude(propertyNames);
+            var wire = _connection.GetObjectByPathAsync(repositoryId, path, include).GetAwaiter().GetResult();
+            return ObjectDataParser.CreateObject(wire, _connection, repositoryId);
+        }
+
+        private static string ObjectLookupInclude(OdmaQName[]? propertyNames)
+        {
+            return propertyNames != null && propertyNames.Length > 0
+                ? IncludeParameterBuilder.Build(propertyNames, true)
+                : "default";
         }
 
         public IOdmaClass GetType(OdmaId repositoryId, OdmaQName classOrAspectName)
