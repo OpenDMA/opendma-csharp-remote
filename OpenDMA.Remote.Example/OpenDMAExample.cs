@@ -5,6 +5,7 @@ namespace OpenDMA.Remote.Example
 {
     class OpenDMAExample
     {
+
         static void Main(string[] args)
         {
             string endpoint = args.Length > 0 ? args[0] : "http://127.0.0.1:8080/opendma/";
@@ -21,7 +22,28 @@ namespace OpenDMA.Remote.Example
                 var repoId = session.GetRepositoryIds()[0];
                 Console.WriteLine($"\nFetching repository {repoId}...");
                 var repo = session.GetRepository(repoId);
-                
+
+                var doc = (IOdmaDocument) session.GetObject(repoId, new OdmaId(""), null);
+
+                foreach (var ce in doc.ContentElements)
+                {
+                    Console.WriteLine(ce.ContentType);
+                    if (ce is IOdmaDataContentElement)
+                    {
+                        var content = ((IOdmaDataContentElement)ce).Content;
+                        Console.WriteLine(content.GetSize);
+                        Span<byte> buffer = default;
+                        content.GetStream().Read(buffer);
+                    }
+                }
+
+
+
+                var author = doc.GetProperty(OdmaCommonNames.PROPERTY_CREATEDBY).GetString();
+                var searchResult = session.Search(repoId, OdmaQName.FromString(""), "");
+                foreach (var obj in searchResult.GetObjects())
+                    Console.WriteLine(obj.Id);
+
                 Console.WriteLine($"\n=== Repository Details ===");
                 Console.WriteLine($"  ID: {repo.Id}");
                 Console.WriteLine($"  Name: {repo.Name}");

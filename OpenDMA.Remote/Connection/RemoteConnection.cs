@@ -19,6 +19,7 @@ namespace OpenDMA.Remote.Connection
         private readonly HttpClient _httpClient;
         private readonly string _endpoint;
         private readonly int _traceLevel;
+        private bool _isServiceVersion09OrNewer;
         private bool _disposed;
 
         /// <summary>
@@ -52,16 +53,24 @@ namespace OpenDMA.Remote.Connection
         }
 
         /// <summary>
+        /// Selects the request routes based on the server's advertised REST service version
+        /// </summary>
+        public void ConfigureServiceVersion(string? serviceVersion)
+        {
+            _isServiceVersion09OrNewer = Version.TryParse(serviceVersion?.Trim(), out var version)
+                && (version.Major > 0 || version.Minor >= 9);
+        }
+
+        /// <summary>
         /// Gets repository information
         /// </summary>
         public async Task<ObjectWireModel> GetRepositoryAsync(OdmaId repositoryId, string? include = null)
         {
-            var url = $"{_endpoint}/obj/{Uri.EscapeDataString(repositoryId.ToString())}";
-            if (!string.IsNullOrEmpty(include))
-            {
-                url += $"?include={Uri.EscapeDataString(include)}";
-            }
-            return await GetAsync<ObjectWireModel>(url, repositoryId, null);
+            var encodedRepositoryId = Uri.EscapeDataString(repositoryId.ToString());
+            var url = _isServiceVersion09OrNewer
+                ? $"{_endpoint}/repo?repoId={encodedRepositoryId}"
+                : $"{_endpoint}/obj/{encodedRepositoryId}";
+            return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId, null);
         }
 
         /// <summary>
@@ -69,12 +78,12 @@ namespace OpenDMA.Remote.Connection
         /// </summary>
         public async Task<ObjectWireModel> GetObjectAsync(OdmaId repositoryId, OdmaId objectId, string? include = null)
         {
-            var url = $"{_endpoint}/obj/{Uri.EscapeDataString(repositoryId.ToString())}/{Uri.EscapeDataString(objectId.ToString())}";
-            if (!string.IsNullOrEmpty(include))
-            {
-                url += $"?include={Uri.EscapeDataString(include)}";
-            }
-            return await GetAsync<ObjectWireModel>(url, repositoryId, objectId);
+            var encodedRepositoryId = Uri.EscapeDataString(repositoryId.ToString());
+            var encodedObjectId = Uri.EscapeDataString(objectId.ToString());
+            var url = _isServiceVersion09OrNewer
+                ? $"{_endpoint}/obj?repoId={encodedRepositoryId}&objId={encodedObjectId}"
+                : $"{_endpoint}/obj/{encodedRepositoryId}/{encodedObjectId}";
+            return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId, objectId);
         }
 
         /// <summary>
@@ -82,9 +91,12 @@ namespace OpenDMA.Remote.Connection
         /// </summary>
         public async Task<SearchResponseWireModel> SearchAsync(OdmaId repositoryId, OdmaQName language, string query)
         {
-            var url = $"{_endpoint}/search/{Uri.EscapeDataString(repositoryId.ToString())}";
+            var url = _isServiceVersion09OrNewer
+                ? $"{_endpoint}/search"
+                : $"{_endpoint}/search/{Uri.EscapeDataString(repositoryId.ToString())}";
             var request = new SearchRequestWireModel
             {
+                RepositoryId = _isServiceVersion09OrNewer ? repositoryId.ToString() : null,
                 Language = language.ToString(),
                 Query = query
             };
@@ -114,6 +126,17 @@ namespace OpenDMA.Remote.Connection
 
             await HandleErrorStatusCode(response, repositoryId, null);
             return await response.Content.ReadAsStreamAsync();
+        }
+
+        private static string AppendInclude(string url, string? include)
+        {
+            if (string.IsNullOrEmpty(include))
+            {
+                return url;
+            }
+
+            var separator = url.IndexOf('?') >= 0 ? '&' : '?';
+            return $"{url}{separator}include={Uri.EscapeDataString(include!)}";
         }
 
         private async Task<T> GetAsync<T>(string url, OdmaId? repositoryId = null, OdmaId? objectId = null)

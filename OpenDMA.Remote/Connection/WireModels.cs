@@ -109,6 +109,10 @@ namespace OpenDMA.Remote.Connection
     /// </summary>
     public class SearchRequestWireModel
     {
+        [JsonPropertyName("repoId")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? RepositoryId { get; set; }
+
         [JsonPropertyName("language")]
         public string Language { get; set; } = "";
 

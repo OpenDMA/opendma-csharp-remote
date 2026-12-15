@@ -31,6 +31,7 @@ namespace OpenDMA.Remote
             // Fetch service descriptor
             var task = connection.GetServiceDescriptorAsync();
             var descriptor = task.GetAwaiter().GetResult();
+            connection.ConfigureServiceVersion(descriptor.ServiceVersion);
 
             // Parse repository IDs
             var repositories = descriptor.Repositories
