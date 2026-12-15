@@ -140,7 +140,7 @@ namespace OpenDMA.Remote.Connection
                 Language = language.ToString(),
                 Query = query
             };
-            return await PostAsync<SearchRequestWireModel, SearchResponseWireModel>(url, request, repositoryId, true);
+            return await PostAsync<SearchRequestWireModel, SearchResponseWireModel>(url, request, repositoryId);
         }
 
         /// <summary>
@@ -148,15 +148,20 @@ namespace OpenDMA.Remote.Connection
         /// </summary>
         public async Task<Stream> GetContentStreamAsync(OdmaId repositoryId, string contentId)
         {
-            var url = $"{_endpoint}/bin/{Uri.EscapeDataString(repositoryId.ToString())}/{Uri.EscapeDataString(contentId)}";
-            
+            var encodedRepositoryId = Uri.EscapeDataString(repositoryId.ToString());
+            var encodedContentId = Uri.EscapeDataString(contentId);
+            var url = _isServiceVersion09OrNewer
+                ? $"{_endpoint}/bin?repoId={encodedRepositoryId}&contentId={encodedContentId}"
+                : $"{_endpoint}/bin/{encodedRepositoryId}/{encodedContentId}";
+
             if (_traceLevel > 0)
             {
                 Console.WriteLine($">>>> {url}");
             }
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var response = await _httpClient.GetAsync(url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            var response = await SendAsync(request);
             stopwatch.Stop();
 
             if (_traceLevel > 1)
@@ -164,8 +169,17 @@ namespace OpenDMA.Remote.Connection
                 Console.WriteLine($"<<<< Duration: {stopwatch.ElapsedMilliseconds}ms");
             }
 
-            await HandleErrorStatusCode(response, repositoryId, null);
-            return await response.Content.ReadAsStreamAsync();
+            try
+            {
+                await HandleErrorStatusCode(response, repositoryId,
+                    notFoundMessage: $"Content stream not found in repository `{repositoryId}`");
+                return await response.Content.ReadAsStreamAsync();
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
 
         private static string AppendInclude(string url, string? include)
@@ -187,7 +201,8 @@ namespace OpenDMA.Remote.Connection
             }
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var response = await _httpClient.GetAsync(url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await SendAsync(request);
             stopwatch.Stop();
 
             if (_traceLevel > 1)
@@ -217,7 +232,7 @@ namespace OpenDMA.Remote.Connection
             return result;
         }
 
-        private async Task<TResponse> PostAsync<TRequest, TResponse>(string url, TRequest request, OdmaId? repositoryId = null, bool isSearchRequest = false)
+        private async Task<TResponse> PostAsync<TRequest, TResponse>(string url, TRequest request, OdmaId repositoryId)
         {
             if (_traceLevel > 0)
             {
@@ -225,10 +240,13 @@ namespace OpenDMA.Remote.Connection
             }
 
             var json = JsonSerializer.Serialize(request);
-            var httpContent = new StringContent(json, Encoding.UTF8, "application/json");
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var response = await _httpClient.PostAsync(url, httpContent);
+            using var response = await SendAsync(httpRequest);
             stopwatch.Stop();
 
             if (_traceLevel > 1)
@@ -236,7 +254,7 @@ namespace OpenDMA.Remote.Connection
                 Console.WriteLine($"<<<< Duration: {stopwatch.ElapsedMilliseconds}ms");
             }
 
-            await HandleErrorStatusCode(response, repositoryId, null, isSearchRequest);
+            await HandleErrorStatusCode(response, repositoryId, isSearchRequest: true);
 
             var content = await response.Content.ReadAsStringAsync();
             
@@ -258,50 +276,105 @@ namespace OpenDMA.Remote.Connection
             return result;
         }
 
-        private static async Task HandleErrorStatusCode(HttpResponseMessage response, OdmaId? repositoryId = null, OdmaId? objectId = null, bool isSearchRequest = false)
+        private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
+        {
+            try
+            {
+                // Buffer the response so interrupted downloads fail before handing a stream to the caller.
+                return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead);
+            }
+            catch (Exception e) when (e is HttpRequestException || e is IOException || e is TaskCanceledException)
+            {
+                throw new OdmaServiceException($"HTTP request failed: {e.Message}", e);
+            }
+        }
+
+        private async Task HandleErrorStatusCode(HttpResponseMessage response, OdmaId? repositoryId = null,
+            OdmaId? objectId = null, bool isSearchRequest = false, string? notFoundMessage = null)
         {
             if (response.IsSuccessStatusCode)
             {
                 return;
             }
 
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                throw new OdmaAuthenticationException("Authentication failed");
+            }
+
             var content = await response.Content.ReadAsStringAsync();
+            var isProblem = string.Equals(response.Content.Headers.ContentType?.MediaType,
+                "application/problem+json", StringComparison.OrdinalIgnoreCase);
+            var (problemType, message) = isProblem ? ReadProblem(content) : (null, content);
+            var status = (int)response.StatusCode;
+
+            if (isSearchRequest && (status == 422
+                || (status == 400 && !_isServiceVersion09OrNewer && !isProblem)))
+            {
+                if (message == null || message.Length == 0)
+                {
+                    message = "OpenDMA rejected the query expression or query language.";
+                }
+                throw new OdmaQuerySyntaxException(message);
+            }
 
             switch (response.StatusCode)
             {
-                case HttpStatusCode.Unauthorized:
-                    throw new OdmaAuthenticationException("Authentication failed");
-                
                 case HttpStatusCode.Forbidden:
-                    throw new OdmaAccessDeniedException($"Access denied: {content}");
-                
+                    throw new OdmaAccessDeniedException($"Access denied: {message ?? response.ReasonPhrase}");
+
                 case HttpStatusCode.NotFound:
-                    if (repositoryId != null && objectId != null)
+                    if (repositoryId == null)
+                    {
+                        throw new OdmaException($"Resource not found: {message ?? response.ReasonPhrase}");
+                    }
+                    if (notFoundMessage != null)
+                    {
+                        throw new OdmaObjectNotFoundException(notFoundMessage, repositoryId, objectId!);
+                    }
+                    if (objectId != null)
                     {
                         throw new OdmaObjectNotFoundException(repositoryId, objectId);
                     }
-                    else if (repositoryId != null)
-                    {
-                        throw new OdmaObjectNotFoundException(repositoryId);
-                    }
-                    else
-                    {
-                        throw new OdmaException($"Resource not found: {content}");
-                    }
-                
-                case HttpStatusCode.BadRequest:
-                    if (isSearchRequest)
-                    {
-                        throw new OdmaQuerySyntaxException($"Invalid query syntax: {content}");
-                    }
-                    else
-                    {
-                        throw new OdmaServiceException($"Bad request: {content}");
-                    }
-                
+                    throw new OdmaObjectNotFoundException(repositoryId);
+
                 default:
-                    throw new OdmaServiceException($"HTTP {(int)response.StatusCode}: {content}");
+                    var summary = problemType == null ? $"HTTP {status}" : $"HTTP {status} ({problemType})";
+                    var detail = string.IsNullOrEmpty(message) ? response.ReasonPhrase : message;
+                    throw new OdmaServiceException(string.IsNullOrEmpty(detail) ? summary : $"{summary}: {detail}");
             }
+        }
+
+        private static (string? Type, string? Message) ReadProblem(string content)
+        {
+            try
+            {
+                using var problem = JsonDocument.Parse(content);
+                var root = problem.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    return (ReadProblemString(root, "type"),
+                        ReadProblemString(root, "detail") ?? ReadProblemString(root, "title"));
+                }
+            }
+            catch (JsonException)
+            {
+                // Keep the HTTP status when the server sends a malformed problem body.
+            }
+            return (null, null);
+        }
+
+        private static string? ReadProblemString(JsonElement problem, string name)
+        {
+            if (problem.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String)
+            {
+                var value = property.GetString();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value;
+                }
+            }
+            return null;
         }
 
         public void Dispose()
