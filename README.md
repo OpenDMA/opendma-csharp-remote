@@ -22,17 +22,35 @@ dotnet add package OpenDMA.Remote
 ## Usage
 
 Use the `RemoteSessionFactory.Connect` method to establish an `IOdmaSession`
-with a REST-ful OpenDMA service:
+with a REST-ful OpenDMA service. Use HTTPS when sending credentials.
 
 ```csharp
 using OpenDMA.Api;
 using OpenDMA.Remote;
 
 var session = RemoteSessionFactory.Connect(
-    endpoint: "http://127.0.0.1:8080/opendma",
+    endpoint: "https://ecm.example.com/opendma",
     username: "user",
     password: "secret");
 ```
+
+To use an OAuth 2.0 access token intended for the OpenDMA API, call
+```csharp
+var session = RemoteSessionFactory.ConnectWithAccessToken("https://ecm.example.com/opendma", accessToken);
+```
+
+For a long-lived session, supply an async token provider.
+```csharp
+var session = RemoteSessionFactory.ConnectWithTokenProvider(
+    "https://ecm.example.com/opendma", getTokenAsync);
+```
+
+The provider is a `Func<bool, Task<string>>` invoked on a thread pool thread.
+With `false`, it can return a cached token or renew one that is about to expire.
+If the service responds with `401` and a Bearer challenge, the client calls
+the provider with `true` and retries once when the provider supplies a different
+token. The application handles OAuth sign-in and renewal. For a fixed token,
+connect again with the replacement token when it expires.
 
 ## Example
 
