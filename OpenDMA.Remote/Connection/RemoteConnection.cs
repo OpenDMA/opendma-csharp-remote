@@ -65,7 +65,7 @@ namespace OpenDMA.Remote.Connection
             _tokenProvider = tokenProvider;
             _endpoint = endpoint.TrimEnd('/');
             _traceLevel = traceLevel;
-            _httpClient = new HttpClient();
+            _httpClient = new HttpClient(new AuditCorrelationRedirectHandler(new HttpClientHandler { AllowAutoRedirect = false }));
 
             if (!string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password))
             {
@@ -300,11 +300,12 @@ namespace OpenDMA.Remote.Connection
 
         private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string? json = null)
         {
+            var correlationHeader = AuditCorrelation.HeaderValue;
             var tokenProvider = _tokenProvider;
             var accessToken = tokenProvider == null
                 ? _accessToken
                 : await GetAccessTokenAsync(tokenProvider, forceRefresh: false).ConfigureAwait(false);
-            using var request = CreateRequest(method, url, json, accessToken);
+            using var request = CreateRequest(method, url, json, accessToken, correlationHeader);
             var originalUri = request.RequestUri;
             var response = await SendRequestAsync(request).ConfigureAwait(false);
             if (tokenProvider == null || response.StatusCode != HttpStatusCode.Unauthorized
@@ -324,11 +325,12 @@ namespace OpenDMA.Remote.Connection
             }
 
             // The current POST operation is a read-only search. Re-create its body for the retry.
-            using var retry = CreateRequest(method, url, json, refreshedToken);
+            using var retry = CreateRequest(method, url, json, refreshedToken, correlationHeader);
             return await SendRequestAsync(retry).ConfigureAwait(false);
         }
 
-        private static HttpRequestMessage CreateRequest(HttpMethod method, string url, string? json, string? accessToken)
+        private static HttpRequestMessage CreateRequest(HttpMethod method, string url, string? json, string? accessToken,
+            string? correlationHeader)
         {
             var request = new HttpRequestMessage(method, url);
             if (json != null)
@@ -338,6 +340,10 @@ namespace OpenDMA.Remote.Connection
             if (accessToken != null)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            }
+            if (correlationHeader != null)
+            {
+                request.Headers.Add(AuditCorrelation.HeaderName, correlationHeader);
             }
             return request;
         }

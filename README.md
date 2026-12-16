@@ -52,6 +52,29 @@ the provider with `true` and retries once when the provider supplies a different
 token. The application handles OAuth sign-in and renewal. For a fixed token,
 connect again with the replacement token when it expires.
 
+### Audit correlation ID
+
+Use `AuditCorrelation.BeginScope()` to attach your application's existing
+activity ID, such as a chat ID, to OpenDMA requests made inside the block.
+
+```csharp
+using (AuditCorrelation.BeginScope("chat/Demo/42"))
+{
+    var results = session.Search(repositoryId, queryLanguage, query);
+    foreach (var obj in results.GetObjects())
+    {
+        Console.WriteLine(obj.Id);
+    }
+}
+```
+
+Pass the original string. The client encodes it as an RFC 9651 Display String
+in the `X-Correlation-ID` request header. Keep the scope open while consuming
+results or reading content so lazy lookups and download requests carry the
+same ID. Wrap the call to `Connect` in the scope if discovery should also
+carry it. Nested scopes restore the previous ID on exit. Requests outside a
+scope omit the header.
+
 ## Example
 
 Run the tutorial REST service docker container:
