@@ -31,7 +31,7 @@ namespace OpenDMA.Remote
         }
 
         /// <summary>
-        /// Connects over HTTPS using an OAuth 2.0 access token.
+        /// Connects using an OAuth 2.0 access token.
         /// </summary>
         public static IOdmaSession ConnectWithAccessToken(string endpoint, string accessToken, int requestTraceLevel = 0)
         {
@@ -43,9 +43,9 @@ namespace OpenDMA.Remote
         }
 
         /// <summary>
-        /// Connects over HTTPS using an application-provided OAuth 2.0 access token.
+        /// Connects using an application-provided OAuth 2.0 access token.
         /// </summary>
-        /// <param name="endpoint">Base HTTPS URL of the OpenDMA service.</param>
+        /// <param name="endpoint">Base HTTP or HTTPS URL of the OpenDMA service.</param>
         /// <param name="tokenProvider">Async provider invoked on a thread pool thread. Receives true
         /// when the server rejects the current Bearer token and the client needs a replacement.</param>
         /// <param name="requestTraceLevel">Trace level: 0=none, 1=urls, 2=timing, 3=responses.</param>

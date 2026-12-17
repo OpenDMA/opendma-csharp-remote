@@ -22,7 +22,8 @@ dotnet add package OpenDMA.Remote
 ## Usage
 
 Use the `RemoteSessionFactory.Connect` method to establish an `IOdmaSession`
-with a REST-ful OpenDMA service. Use HTTPS when sending credentials.
+with a REST-ful OpenDMA service. Use HTTPS in production when sending
+credentials. The client also accepts HTTP for local development and testing.
 
 ```csharp
 using OpenDMA.Api;

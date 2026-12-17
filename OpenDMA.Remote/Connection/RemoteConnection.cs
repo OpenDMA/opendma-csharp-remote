@@ -52,9 +52,10 @@ namespace OpenDMA.Remote.Connection
             string? accessToken, Func<bool, Task<string>>? tokenProvider)
         {
             if ((accessToken != null || tokenProvider != null)
-                && (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps))
+                && (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
             {
-                throw new ArgumentException("Bearer authentication requires an HTTPS endpoint.", nameof(endpoint));
+                throw new ArgumentException("Bearer authentication requires an HTTP or HTTPS endpoint.", nameof(endpoint));
             }
             if (accessToken != null && !IsBearerCredential(accessToken))
             {
