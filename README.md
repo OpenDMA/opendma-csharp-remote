@@ -69,8 +69,12 @@ using (AuditCorrelation.BeginScope("chat/Demo/42"))
 }
 ```
 
-Pass the original string. The client encodes it as an RFC 9651 Display String
-in the `X-Correlation-ID` request header. Keep the scope open while consuming
+The client sends a valid ID verbatim as an unquoted `X-Correlation-ID` header
+value. The ID must be non-empty and contain only visible ASCII characters and
+optional internal spaces. Invalid values, including IDs with carriage returns
+or line feeds, raise `ArgumentException` before a request is sent.
+
+Keep the scope open while consuming
 results or reading content so lazy lookups and download requests carry the
 same ID. Wrap the call to `Connect` in the scope if discovery should also
 carry it. Nested scopes restore the previous ID on exit. Requests outside a

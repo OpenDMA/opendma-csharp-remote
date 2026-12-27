@@ -1,6 +1,4 @@
 using System;
-using System.Globalization;
-using System.Text;
 using System.Threading;
 
 namespace OpenDMA.Remote
@@ -12,7 +10,6 @@ namespace OpenDMA.Remote
     {
         internal const string HeaderName = "X-Correlation-ID";
         private static readonly AsyncLocal<Scope?> Current = new AsyncLocal<Scope?>();
-        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         internal static string? HeaderValue => Current.Value?.HeaderValue;
 
@@ -28,22 +25,20 @@ namespace OpenDMA.Remote
                 throw new ArgumentNullException(nameof(correlationId));
             }
 
-            // Serialize one RFC 9651 Display String.
-            var encoded = new StringBuilder("%\"");
-            foreach (byte value in StrictUtf8.GetBytes(correlationId))
+            if (correlationId.Length == 0 || correlationId[0] == ' ' || correlationId[correlationId.Length - 1] == ' ')
             {
-                if (value < 0x20 || value >= 0x7f || value == '"' || value == '%')
+                throw new ArgumentException("The audit correlation ID must be non-empty and cannot start or end with a space.", nameof(correlationId));
+            }
+
+            foreach (char character in correlationId)
+            {
+                if (character < ' ' || character > '~')
                 {
-                    encoded.Append('%').Append(value.ToString("x2", CultureInfo.InvariantCulture));
-                }
-                else
-                {
-                    encoded.Append((char)value);
+                    throw new ArgumentException("The audit correlation ID must contain visible ASCII characters with optional internal spaces.", nameof(correlationId));
                 }
             }
-            encoded.Append('"');
 
-            var scope = new Scope(encoded.ToString(), Current.Value);
+            var scope = new Scope(correlationId, Current.Value);
             Current.Value = scope;
             return scope;
         }
