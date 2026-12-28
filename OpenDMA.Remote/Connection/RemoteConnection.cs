@@ -82,7 +82,7 @@ namespace OpenDMA.Remote.Connection
         public async Task<ServiceDescriptorWireModel> GetServiceDescriptorAsync()
         {
             var url = $"{_endpoint}/";
-            return await GetAsync<ServiceDescriptorWireModel>(url, null, null).ConfigureAwait(false);
+            return await GetAsync<ServiceDescriptorWireModel>(url).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -103,7 +103,8 @@ namespace OpenDMA.Remote.Connection
             var url = _isServiceVersion09OrNewer
                 ? $"{_endpoint}/repo?repoId={encodedRepositoryId}"
                 : $"{_endpoint}/obj/{encodedRepositoryId}";
-            return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId, null).ConfigureAwait(false);
+            return await GetAsync<ObjectWireModel>(AppendInclude(url, include),
+                $"Repository not found: `{repositoryId}`").ConfigureAwait(false);
         }
 
         /// <summary>
@@ -116,7 +117,8 @@ namespace OpenDMA.Remote.Connection
             var url = _isServiceVersion09OrNewer
                 ? $"{_endpoint}/obj?repoId={encodedRepositoryId}&objId={encodedObjectId}"
                 : $"{_endpoint}/obj/{encodedRepositoryId}/{encodedObjectId}";
-            return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId, objectId).ConfigureAwait(false);
+            return await GetAsync<ObjectWireModel>(AppendInclude(url, include),
+                $"Object `{objectId}` not found in repository `{repositoryId}`").ConfigureAwait(false);
         }
 
         internal async Task<ObjectWireModel> GetObjectByPathAsync(
@@ -126,16 +128,8 @@ namespace OpenDMA.Remote.Connection
             var encodedPath = Uri.EscapeDataString(path);
             var url = $"{_endpoint}/obj-by-path?repoId={encodedRepositoryId}&path={encodedPath}";
 
-            try
-            {
-                return await GetAsync<ObjectWireModel>(AppendInclude(url, include), repositoryId).ConfigureAwait(false);
-            }
-            catch (OdmaObjectNotFoundException e)
-            {
-                throw new OdmaObjectNotFoundException(
-                    $"Object at path `{path}` not found in repository `{repositoryId}`",
-                    e, repositoryId, null!);
-            }
+            return await GetAsync<ObjectWireModel>(AppendInclude(url, include),
+                $"Object at path `{path}` not found in repository `{repositoryId}`").ConfigureAwait(false);
         }
 
         internal async Task<ObjectWireModel> GetTypeAsync(OdmaId repositoryId, OdmaQName classOrAspectName)
@@ -144,16 +138,8 @@ namespace OpenDMA.Remote.Connection
             var encodedName = Uri.EscapeDataString(classOrAspectName.ToString());
             var url = $"{_endpoint}/type?repoId={encodedRepositoryId}&qname={encodedName}";
 
-            try
-            {
-                return await GetAsync<ObjectWireModel>(url, repositoryId).ConfigureAwait(false);
-            }
-            catch (OdmaObjectNotFoundException e)
-            {
-                throw new OdmaObjectNotFoundException(
-                    $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`",
-                    e, repositoryId, null!);
-            }
+            return await GetAsync<ObjectWireModel>(url,
+                $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`").ConfigureAwait(false);
         }
 
         /// <summary>
@@ -170,7 +156,8 @@ namespace OpenDMA.Remote.Connection
                 Language = language.ToString(),
                 Query = query
             };
-            return await PostAsync<SearchRequestWireModel, SearchResponseWireModel>(url, request, repositoryId).ConfigureAwait(false);
+            return await PostAsync<SearchRequestWireModel, SearchResponseWireModel>(url, request,
+                $"Repository not found: `{repositoryId}`").ConfigureAwait(false);
         }
 
         /// <summary>
@@ -200,8 +187,8 @@ namespace OpenDMA.Remote.Connection
 
             try
             {
-                await HandleErrorStatusCode(response, repositoryId,
-                    notFoundMessage: $"Content stream not found in repository `{repositoryId}`").ConfigureAwait(false);
+                await HandleErrorStatusCode(response,
+                    $"Content stream `{contentId}` not found in repository `{repositoryId}`").ConfigureAwait(false);
                 return await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             }
             catch
@@ -222,7 +209,7 @@ namespace OpenDMA.Remote.Connection
             return $"{url}{separator}include={Uri.EscapeDataString(include!)}";
         }
 
-        private async Task<T> GetAsync<T>(string url, OdmaId? repositoryId = null, OdmaId? objectId = null)
+        private async Task<T> GetAsync<T>(string url, string? notFoundMessage = null)
         {
             if (_traceLevel > 0)
             {
@@ -238,7 +225,7 @@ namespace OpenDMA.Remote.Connection
                 Console.WriteLine($"<<<< Duration: {stopwatch.ElapsedMilliseconds}ms");
             }
 
-            await HandleErrorStatusCode(response, repositoryId, objectId).ConfigureAwait(false);
+            await HandleErrorStatusCode(response, notFoundMessage).ConfigureAwait(false);
 
             var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             
@@ -260,7 +247,7 @@ namespace OpenDMA.Remote.Connection
             return result;
         }
 
-        private async Task<TResponse> PostAsync<TRequest, TResponse>(string url, TRequest request, OdmaId repositoryId)
+        private async Task<TResponse> PostAsync<TRequest, TResponse>(string url, TRequest request, string notFoundMessage)
         {
             if (_traceLevel > 0)
             {
@@ -277,7 +264,7 @@ namespace OpenDMA.Remote.Connection
                 Console.WriteLine($"<<<< Duration: {stopwatch.ElapsedMilliseconds}ms");
             }
 
-            await HandleErrorStatusCode(response, repositoryId, isSearchRequest: true).ConfigureAwait(false);
+            await HandleErrorStatusCode(response, notFoundMessage, isSearchRequest: true).ConfigureAwait(false);
 
             var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             
@@ -385,8 +372,8 @@ namespace OpenDMA.Remote.Connection
             }
         }
 
-        private async Task HandleErrorStatusCode(HttpResponseMessage response, OdmaId? repositoryId = null,
-            OdmaId? objectId = null, bool isSearchRequest = false, string? notFoundMessage = null)
+        private async Task HandleErrorStatusCode(HttpResponseMessage response, string? notFoundMessage,
+            bool isSearchRequest = false)
         {
             if (response.IsSuccessStatusCode)
             {
@@ -396,6 +383,11 @@ namespace OpenDMA.Remote.Connection
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 throw new OdmaAuthenticationException("Authentication failed");
+            }
+
+            if (response.StatusCode == HttpStatusCode.NotFound && notFoundMessage != null)
+            {
+                throw new OdmaObjectNotFoundException(notFoundMessage);
             }
 
             var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -414,31 +406,14 @@ namespace OpenDMA.Remote.Connection
                 throw new OdmaQuerySyntaxException(message);
             }
 
-            switch (response.StatusCode)
+            if (response.StatusCode == HttpStatusCode.Forbidden)
             {
-                case HttpStatusCode.Forbidden:
-                    throw new OdmaAccessDeniedException($"Access denied: {message ?? response.ReasonPhrase}");
-
-                case HttpStatusCode.NotFound:
-                    if (repositoryId == null)
-                    {
-                        throw new OdmaException($"Resource not found: {message ?? response.ReasonPhrase}");
-                    }
-                    if (notFoundMessage != null)
-                    {
-                        throw new OdmaObjectNotFoundException(notFoundMessage, repositoryId, objectId!);
-                    }
-                    if (objectId != null)
-                    {
-                        throw new OdmaObjectNotFoundException(repositoryId, objectId);
-                    }
-                    throw new OdmaObjectNotFoundException(repositoryId);
-
-                default:
-                    var summary = problemType == null ? $"HTTP {status}" : $"HTTP {status} ({problemType})";
-                    var detail = string.IsNullOrEmpty(message) ? response.ReasonPhrase : message;
-                    throw new OdmaServiceException(string.IsNullOrEmpty(detail) ? summary : $"{summary}: {detail}");
+                throw new OdmaAccessDeniedException($"Access denied: {message ?? response.ReasonPhrase}");
             }
+
+            var summary = problemType == null ? $"HTTP {status}" : $"HTTP {status} ({problemType})";
+            var detail = string.IsNullOrEmpty(message) ? response.ReasonPhrase : message;
+            throw new OdmaServiceException(string.IsNullOrEmpty(detail) ? summary : $"{summary}: {detail}");
         }
 
         private static (string? Type, string? Message) ReadProblem(string content)

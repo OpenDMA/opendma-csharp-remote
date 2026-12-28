@@ -145,8 +145,7 @@ namespace OpenDMA.Remote.Implementations
             }
 
             throw new OdmaObjectNotFoundException(
-                $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`",
-                repositoryId, null!);
+                $"Class or aspect `{classOrAspectName}` not found in repository `{repositoryId}`");
         }
 
         public IOdmaSearchResult Search(OdmaId repositoryId, OdmaQName queryLanguage, string query)
